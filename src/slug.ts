@@ -34,10 +34,11 @@ export function isValidId(id: string): boolean {
   return ID_PATTERN.test(id) && id.length <= 80;
 }
 
-/** Suggest IDs for a mistyped one (plain Levenshtein, no deps). */
+/** Suggest IDs for a mistyped one (plain Levenshtein, no deps). Case is ignored. */
 export function suggestIds(id: string, candidates: string[], limit = 3): string[] {
+  const needle = id.toLowerCase();
   return candidates
-    .map((candidate) => ({ candidate, distance: levenshtein(id, candidate) }))
+    .map((candidate) => ({ candidate, distance: levenshtein(needle, candidate.toLowerCase()) }))
     .filter(({ candidate, distance }) => distance <= Math.max(2, Math.floor(candidate.length / 3)))
     .sort((a, b) => a.distance - b.distance || a.candidate.localeCompare(b.candidate))
     .slice(0, limit)

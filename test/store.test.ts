@@ -185,3 +185,39 @@ test("scan on a fresh home returns empty results and creates the dir", () => {
     cleanup();
   }
 });
+
+test("create never overwrites an unreadable note file", () => {
+  const { home, store, cleanup } = tempStore();
+  try {
+    const original = "---\ntitle: Broken\nno close\n";
+    fs.writeFileSync(path.join(home, "broken.md"), original, "utf8");
+    const note = store.create("Broken");
+    assert.equal(note.id, "broken-2");
+    assert.equal(fs.readFileSync(path.join(home, "broken.md"), "utf8"), original);
+  } finally {
+    cleanup();
+  }
+});
+
+test("titles and tags are collapsed to one line so the note stays readable", () => {
+  const { store, cleanup } = tempStore();
+  try {
+    const note = store.create("  two\nlines  ", { tags: ["a\nb"] });
+    const loaded = store.require(note.id);
+    assert.equal(loaded.meta.title, "two lines");
+    assert.deepEqual(loaded.meta.tags, ["a b"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("get treats a non-slug id as missing instead of throwing", () => {
+  const { store, cleanup } = tempStore();
+  try {
+    assert.equal(store.get("Not An Id"), null);
+    assert.equal(store.get("../escape"), null);
+    assert.throws(() => store.fileFor("../escape"), /invalid note id/);
+  } finally {
+    cleanup();
+  }
+});

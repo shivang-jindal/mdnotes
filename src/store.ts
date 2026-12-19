@@ -73,6 +73,9 @@ export class Store {
   }
 
   get(id: string): Note | null {
+    // A non-slug id can never name a file here, and treating it as missing
+    // lets callers offer suggestions instead of a raw validation error.
+    if (!isValidId(id)) return null;
     const file = this.fileFor(id);
     if (!fs.existsSync(file)) return null;
     const source = fs.readFileSync(file, "utf8");
@@ -87,14 +90,19 @@ export class Store {
     return note;
   }
 
+  /** Every note file name, readable or not, so new ids never collide with a broken file. */
   ids(): string[] {
-    return this.scan().notes.map((note) => note.id);
+    this.ensureHome();
+    return fs
+      .readdirSync(this.home)
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => name.slice(0, -3));
   }
 
   /** Create a note and return it. The ID is derived from the title. */
   create(title: string, options: { tags?: string[]; body?: string } = {}): Note {
     this.ensureHome();
-    const cleanTitle = title.trim();
+    const cleanTitle = oneLine(title);
     if (cleanTitle.length === 0) throw new Error("a note needs a non-empty title");
     const now = isoStamp(this.clock.now());
     const id = uniqueId(slugify(cleanTitle), this.ids());
@@ -114,6 +122,7 @@ export class Store {
   write(note: Note, options: { touch?: boolean } = {}): void {
     this.ensureHome();
     if (options.touch !== false) note.meta.updated = isoStamp(this.clock.now());
+    note.meta.title = oneLine(note.meta.title);
     note.meta.tags = dedupe(note.meta.tags);
     const content = serializeNote(note.meta, note.body);
     const tmp = path.join(this.home, `.${note.id}.${process.pid}.${Date.now()}.tmp`);
@@ -129,7 +138,7 @@ export class Store {
   /** Rename a note's title. The file name (ID) stays put. */
   retitle(id: string, title: string): Note {
     const note = this.require(id);
-    const clean = title.trim();
+    const clean = oneLine(title);
     if (clean.length === 0) throw new Error("a note needs a non-empty title");
     note.meta.title = clean;
     this.write(note);
@@ -157,7 +166,12 @@ export class Store {
 }
 
 function dedupe(tags: string[]): string[] {
-  return [...new Set(tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
+  return [...new Set(tags.map(oneLine).filter((tag) => tag.length > 0))];
+}
+
+/** Collapse any run of whitespace (including line breaks) into one space. */
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function titleFromBody(body: string): string | null {

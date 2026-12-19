@@ -49,3 +49,7 @@ test("suggestIds proposes close ids and drops distant ones", () => {
   assert.deepEqual(suggestIds("aple", ["apple", "banana"]), ["apple"]);
   assert.deepEqual(suggestIds("zzz", ["apple"]), []);
 });
+
+test("suggestIds ignores case when measuring distance", () => {
+  assert.deepEqual(suggestIds("My Note", ["my-note"]), ["my-note"]);
+});
