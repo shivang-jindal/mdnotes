@@ -1,0 +1,32 @@
+{
+  "name": "mdnotes",
+  "version": "0.1.0",
+  "description": "Dependency-free Markdown note capture from the terminal. An open-source, plain-file answer to Evernote and Notion-lite.",
+  "license": "MIT",
+  "author": "Shivang Jindal",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shivang-jindal/mdnotes.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "mdnotes": "src/cli.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.6.0"
+  }
+}

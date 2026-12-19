@@ -1,0 +1,337 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { main } from "../src/cli.ts";
+import { fixedClock } from "../src/clock.ts";
+
+function harness(env: Record<string, string> = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mdnotes-cli-"));
+  const clock = fixedClock("2026-01-01T00:00:00.000Z");
+  const run = (...argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = main({
+      argv,
+      env: { MDNOTES_HOME: home, ...env },
+      cwd: home,
+      clock,
+      stdout: (line) => out.push(line),
+      stderr: (line) => err.push(line),
+      color: false,
+    });
+    return { code, out, err, text: out.join("\n") };
+  };
+  const cleanup = () => fs.rmSync(home, { recursive: true, force: true });
+  return { home, clock, run, cleanup };
+}
+
+test("--help exits 0 and lists every command", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, text } = run("--help");
+    assert.equal(code, 0);
+    for (const command of ["new", "edit", "show", "list", "search", "tag", "rm", "export", "doctor"]) {
+      assert.ok(text.includes(command), `help should mention ${command}`);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("version prints the package version", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, out } = run("version");
+    assert.equal(code, 0);
+    assert.match(out[0]!, /^mdnotes \d+\.\d+\.\d+$/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("new prints the id and list shows the note", () => {
+  const { run, cleanup } = harness();
+  try {
+    const created = run("new", "My First Note");
+    assert.equal(created.code, 0);
+    assert.deepEqual(created.out, ["my-first-note"]);
+    const listed = run("list");
+    assert.equal(listed.code, 0);
+    assert.match(listed.text, /my-first-note\s+My First Note/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("new without a title is a usage error", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, err } = run("new");
+    assert.equal(code, 2);
+    assert.match(err.join("\n"), /usage: mdnotes new/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("new accepts repeated --tag and --body", () => {
+  const { run, cleanup } = harness();
+  try {
+    const created = run("new", "Multi", "--tag", "a", "--tag", "b", "--body", "the body");
+    assert.equal(created.code, 0);
+    const shown = run("show", created.out[0]!);
+    assert.equal(shown.code, 0);
+    assert.match(shown.text, /tags a, b/);
+    assert.ok(shown.text.includes("the body"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("show on a missing id exits 1 with a suggestion when close", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Apple");
+    const { code, err } = run("show", "aple");
+    assert.equal(code, 1);
+    assert.match(err.join("\n"), /did you mean: apple\?/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("list with no notes exits 1", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, text } = run("list");
+    assert.equal(code, 1);
+    assert.match(text, /no notes yet/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("list --sort title orders alphabetically", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Beta");
+    run("new", "Alpha");
+    const { out } = run("list", "--sort", "title");
+    assert.match(out[0]!, /^alpha\s/);
+    assert.match(out[1]!, /^beta\s/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("list --sort rejects unknown keys", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, err } = run("list", "--sort", "size");
+    assert.equal(code, 2);
+    assert.match(err.join("\n"), /--sort must be created, updated or title/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("list --tag filters by exact tag", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Work item", "--tag", "work");
+    run("new", "Home item", "--tag", "home");
+    const { code, text } = run("list", "--tag", "work");
+    assert.equal(code, 0);
+    assert.match(text, /Work item/);
+    assert.ok(!text.includes("Home item"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("search finds by body and prints a snippet", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Recipe", "--body", "the quick brown fox jumps");
+    const { code, text } = run("search", "quick fox");
+    assert.equal(code, 0);
+    assert.match(text, /recipe/);
+    assert.match(text, /quick brown fox/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("search with no match exits 1", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Something");
+    const { code, text } = run("search", "absent");
+    assert.equal(code, 1);
+    assert.match(text, /no matches/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("tag adds and removes tags", () => {
+  const { run, cleanup } = harness();
+  try {
+    const id = run("new", "Taggable").out[0]!;
+    const added = run("tag", id, "+work", "+ideas");
+    assert.equal(added.code, 0);
+    assert.equal(added.out[0], "work, ideas");
+    const removed = run("tag", id, "-work");
+    assert.equal(removed.out[0], "ideas");
+    const bad = run("tag", id, "work");
+    assert.equal(bad.code, 2);
+  } finally {
+    cleanup();
+  }
+});
+
+test("rm is a dry run without --yes and deletes with it", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    const id = run("new", "Doomed").out[0]!;
+    const dry = run("rm", id);
+    assert.equal(dry.code, 1);
+    assert.match(dry.text, /pass --yes/);
+    assert.equal(fs.existsSync(path.join(home, `${id}.md`)), true);
+    const real = run("rm", id, "--yes");
+    assert.equal(real.code, 0);
+    assert.equal(fs.existsSync(path.join(home, `${id}.md`)), false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("edit updates title, body and appends text", () => {
+  const { run, cleanup } = harness();
+  try {
+    const id = run("new", "Original", "--body", "first").out[0]!;
+    assert.equal(run("edit", id, "--title", "Renamed").code, 0);
+    assert.equal(run("edit", id, "--body", "replaced").code, 0);
+    assert.equal(run("edit", id, "--append", "more").code, 0);
+    const shown = run("show", id);
+    assert.match(shown.text, /Renamed/);
+    assert.match(shown.text, /replaced/);
+    assert.match(shown.text, /more/);
+    assert.ok(!shown.text.includes("first"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("edit rejects an empty --title", () => {
+  const { run, cleanup } = harness();
+  try {
+    const id = run("new", "NotEmpty").out[0]!;
+    const { code, err } = run("edit", id, "--title", "");
+    assert.equal(code, 2);
+    assert.match(err.join("\n"), /--title cannot be empty/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("export --json dumps structured notes", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Exportable", "--tag", "x", "--body", "payload");
+    const { code, text } = run("export", "--json");
+    assert.equal(code, 0);
+    const parsed = JSON.parse(text);
+    assert.equal(parsed.format, "mdnotes");
+    assert.equal(parsed.notes.length, 1);
+    assert.equal(parsed.notes[0].id, "exportable");
+    assert.deepEqual(parsed.notes[0].tags, ["x"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("export --html --out writes a standalone file", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    run("new", "Page", "--body", "<script>alert(1)</script>");
+    const target = path.join(home, "dist", "notes.html");
+    const { code, text } = run("export", "--html", "--out", target);
+    assert.equal(code, 0);
+    assert.match(text, /wrote 1 note/);
+    const html = fs.readFileSync(target, "utf8");
+    assert.match(html, /<!doctype html>/);
+    assert.match(html, /&lt;script&gt;/);
+    assert.ok(!html.includes("<script>alert"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("export needs exactly one format flag", () => {
+  const { run, cleanup } = harness();
+  try {
+    assert.equal(run("export").code, 2);
+    assert.equal(run("export", "--json", "--html").code, 2);
+  } finally {
+    cleanup();
+  }
+});
+
+test("doctor reports broken files and exits 1", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    run("new", "Fine");
+    fs.writeFileSync(path.join(home, "broken.md"), "---\ntitle: X\n", "utf8");
+    const { code, text } = run("doctor");
+    assert.equal(code, 1);
+    assert.match(text, /notes: 1/);
+    assert.match(text, /broken: 1/);
+    assert.match(text, /broken\.md/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("doctor on a clean home exits 0", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Fine");
+    const { code, text } = run("doctor");
+    assert.equal(code, 0);
+    assert.match(text, /no problems found/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("unknown commands and options are usage errors", () => {
+  const { run, cleanup } = harness();
+  try {
+    const command = run("frobnicate");
+    assert.equal(command.code, 2);
+    assert.match(command.err.join("\n"), /unknown command/);
+    const option = run("list", "--bogus");
+    assert.equal(option.code, 2);
+    assert.match(option.err.join("\n"), /unknown option/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("--home overrides MDNOTES_HOME for a single call", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    const other = path.join(home, "elsewhere");
+    const created = run("new", "Elsewhere", "--home", other);
+    assert.equal(created.code, 0);
+    assert.equal(fs.existsSync(path.join(other, "elsewhere.md")), true);
+    // The default home was untouched.
+    const listed = run("list");
+    assert.equal(listed.code, 1);
+  } finally {
+    cleanup();
+  }
+});
