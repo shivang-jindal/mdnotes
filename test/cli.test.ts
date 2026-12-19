@@ -335,3 +335,50 @@ test("--home overrides MDNOTES_HOME for a single call", () => {
     cleanup();
   }
 });
+
+test("new joins unquoted title words instead of dropping them", () => {
+  const { run, cleanup } = harness();
+  try {
+    const created = run("new", "Standup", "notes");
+    assert.equal(created.code, 0);
+    assert.match(run("show", created.out[0]!).text, /# Standup notes/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("an option value is not taken from the next option", () => {
+  const { run, cleanup } = harness();
+  try {
+    const { code, err } = run("new", "Task", "--tag", "--body", "text");
+    assert.equal(code, 2);
+    assert.match(err.join("\n"), /--tag needs a value/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("show with a non-slug id suggests a close id", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "My Note");
+    const { code, err } = run("show", "My Note");
+    assert.equal(code, 1);
+    assert.match(err.join("\n"), /no note with id/);
+    assert.match(err.join("\n"), /did you mean: my-note\?/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("export --out resolves relative to the working directory", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    run("new", "Relative");
+    const { code } = run("export", "--json", "--out", path.join("backup", "notes.json"));
+    assert.equal(code, 0);
+    assert.equal(fs.existsSync(path.join(home, "backup", "notes.json")), true);
+  } finally {
+    cleanup();
+  }
+});

@@ -43,7 +43,7 @@ export function main(options: MainOptions): number {
       case "new": {
         const parsed = parseFlags(rest, { "--tag": "many", "--body": "one" });
         const ctx = makeContext(parsed, options, clock, out, err, color);
-        return cmdNew(ctx, parsed.positionals[0], { tag: parsed.many["--tag"], body: parsed.one["--body"] });
+        return cmdNew(ctx, parsed.positionals.join(" "), { tag: parsed.many["--tag"], body: parsed.one["--body"] });
       }
       case "show": {
         const parsed = parseFlags(rest, {});
@@ -100,7 +100,10 @@ export function main(options: MainOptions): number {
         const html = parsed.flags["--html"];
         if (json === html) throw new UsageError("export needs exactly one of --json or --html");
         const ctx = makeContext(parsed, options, clock, out, err, color);
-        return cmdExport(ctx, { format: json ? "json" : "html", out: parsed.one["--out"] });
+        return cmdExport(ctx, {
+          format: json ? "json" : "html",
+          out: parsed.one["--out"] === undefined ? undefined : path.resolve(options.cwd, parsed.one["--out"]),
+        });
       }
       default:
         err(`unknown command ${JSON.stringify(command)}`);
@@ -158,7 +161,10 @@ function parseFlags(
     const kind = (valued as Record<string, "one" | "many">)[name] ?? (GLOBAL as Record<string, "one">)[name as "--home"];
     if (kind === undefined) throw new UsageError(`unknown option ${JSON.stringify(name)}`);
     const value = inline ?? args[i + 1];
-    if (value === undefined) throw new UsageError(`${name} needs a value`);
+    // A following option is a forgotten value, not a value.
+    if (value === undefined || (inline === undefined && value.startsWith("--"))) {
+      throw new UsageError(`${name} needs a value`);
+    }
     if (inline === undefined) i += 1;
     if (name === "--home") {
       result.home = value;
