@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Store } from "./store.ts";
 import { systemClock, type Clock } from "./clock.ts";
-import { UsageError, cmdDoctor, cmdEdit, cmdExport, cmdList, cmdNew, cmdRm, cmdSearch, cmdShow, cmdTag, type Context, type SortKey } from "./commands.ts";
+import { UsageError, cmdDoctor, cmdEdit, cmdExport, cmdImport, cmdList, cmdNew, cmdRm, cmdSearch, cmdShow, cmdTag, type Context, type SortKey } from "./commands.ts";
 
 export const VERSION = "0.1.0";
 
@@ -93,6 +93,12 @@ export function main(options: MainOptions): number {
         const parsed = parseFlags(rest, {});
         const ctx = makeContext(parsed, options, clock, out, err, color);
         return cmdDoctor(ctx);
+      }
+      case "import": {
+        const parsed = parseFlags(rest, {});
+        const ctx = makeContext(parsed, options, clock, out, err, color);
+        const file = parsed.positionals[0];
+        return cmdImport(ctx, file === undefined ? undefined : path.resolve(options.cwd, file));
       }
       case "export": {
         const parsed = parseFlags(rest, { "--out": "one" }, { "--json": "bool", "--html": "bool" });
@@ -211,6 +217,7 @@ Commands:
   tag <id> +tag/-tag [...]                add or remove tags
   rm <id> [--yes]                        remove a note (dry run without --yes)
   export --json|--html [--out file]       dump all notes
+  import <backup.json>                   restore notes from a JSON export
   doctor                                 check for corrupt files
   help, version
 

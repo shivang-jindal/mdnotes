@@ -382,3 +382,76 @@ test("export --out resolves relative to the working directory", () => {
     cleanup();
   }
 });
+
+test("import restores notes from a JSON export", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    run("new", "Alpha", "--tag", "x", "--body", "one");
+    const exported = run("export", "--json").text;
+    fs.writeFileSync(path.join(home, "backup.json"), exported);
+    run("rm", "alpha", "--yes");
+
+    const imported = run("import", "backup.json");
+    assert.equal(imported.code, 0);
+    assert.match(imported.text, /imported 1 note/);
+    const shown = run("show", "alpha");
+    assert.equal(shown.code, 0);
+    assert.match(shown.text, /Alpha/);
+    assert.match(shown.text, /one/);
+    assert.match(shown.text, /tags x/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("import keeps ids and timestamps from the export", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    const backup = JSON.stringify({
+      format: "mdnotes",
+      version: 1,
+      notes: [
+        {
+          id: "keep-me",
+          title: "Kept",
+          created: "2026-01-02T03:04:05.000Z",
+          updated: "2026-01-03T03:04:05.000Z",
+          tags: ["t"],
+          body: "hello",
+        },
+      ],
+    });
+    fs.writeFileSync(path.join(home, "backup.json"), backup);
+    assert.equal(run("import", "backup.json").code, 0);
+    const shown = run("show", "keep-me");
+    assert.match(shown.text, /created 2026-01-02T03:04:05.000Z/);
+    assert.match(shown.text, /updated 2026-01-03T03:04:05.000Z/);
+    assert.match(shown.text, /hello/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("import renames ids that already exist", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    run("new", "Taken");
+    fs.writeFileSync(path.join(home, "backup.json"), JSON.stringify([{ id: "taken", title: "Other", body: "x" }]));
+    assert.equal(run("import", "backup.json").code, 0);
+    assert.match(run("list").text, /taken-2/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("import rejects a file that is not an mdnotes export", () => {
+  const { home, run, cleanup } = harness();
+  try {
+    fs.writeFileSync(path.join(home, "junk.json"), '{"hello": 1}');
+    const { code, err } = run("import", "junk.json");
+    assert.equal(code, 1);
+    assert.match(err.join("\n"), /not an mdnotes JSON export/);
+  } finally {
+    cleanup();
+  }
+});

@@ -31,6 +31,16 @@ export interface StoreOptions {
   clock: Clock;
 }
 
+/** One record from a JSON export (see export.ts), as accepted by importNote. */
+export interface ImportedNote {
+  id?: string;
+  title: string;
+  created?: string;
+  updated?: string;
+  tags?: string[];
+  body?: string;
+}
+
 export class Store {
   readonly home: string;
   private readonly clock: Clock;
@@ -115,6 +125,29 @@ export class Store {
     };
     const note: Note = { id, file: this.fileFor(id), meta, body: (options.body ?? "").replace(/\s+$/, "") };
     this.write(note);
+    return note;
+  }
+
+  /**
+   * Create a note from an exported record, keeping its id and timestamps
+   * when they are usable. A taken id gets the usual -2 suffix.
+   */
+  importNote(input: ImportedNote): Note {
+    this.ensureHome();
+    const cleanTitle = oneLine(input.title);
+    if (cleanTitle.length === 0) throw new Error("a note needs a non-empty title");
+    const now = isoStamp(this.clock.now());
+    const wanted = input.id !== undefined && isValidId(input.id) ? input.id : slugify(cleanTitle);
+    const id = uniqueId(wanted, this.ids());
+    const meta: FrontMatter = {
+      title: cleanTitle,
+      created: input.created ?? now,
+      updated: input.updated ?? input.created ?? now,
+      tags: dedupe(input.tags ?? []),
+      extra: [],
+    };
+    const note: Note = { id, file: this.fileFor(id), meta, body: (input.body ?? "").replace(/\s+$/, "") };
+    this.write(note, { touch: false });
     return note;
   }
 

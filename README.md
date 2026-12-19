@@ -40,6 +40,7 @@ mdnotes search <query>
 mdnotes tag <id> +tag/-tag [...]
 mdnotes rm <id> [--yes]
 mdnotes export --json|--html [--out file]
+mdnotes import <backup.json>
 mdnotes doctor
 ```
 
@@ -72,6 +73,9 @@ mdnotes edit standup-notes --append "follow up tomorrow"
 # Get your data out
 mdnotes export --json --out backup.json
 mdnotes export --html --out notes.html
+
+# ...and back in
+mdnotes import backup.json
 ```
 
 A note on disk looks like this:
@@ -104,7 +108,7 @@ matches bolded in a TTY.
   sync (Syncthing, Dropbox, git).
 - One notes directory per invocation; there is no cross-vault view.
 - IDs are never renamed, even when you retitle a note - by design.
-- `export` is a read-only snapshot; importing is not implemented.
+- `import` reads a JSON export (or a bare array of notes). It keeps each note's id and timestamps when they are usable; a taken id gets the usual `-2` suffix, so importing the same backup twice creates copies rather than merging.
 
 ## Development
 

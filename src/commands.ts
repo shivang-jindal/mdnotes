@@ -220,6 +220,45 @@ function notFound(ctx: Context, id: string): number {
   return 1;
 }
 
+/** One ISO timestamp from an imported file, or undefined when it is unusable. */
+function importedStamp(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || Number.isNaN(Date.parse(value))) return undefined;
+  return new Date(value).toISOString();
+}
+
+export function cmdImport(ctx: Context, file: string | undefined): number {
+  if (!file) throw new UsageError("usage: mdnotes import <backup.json>");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const notes = Array.isArray(parsed) ? parsed : (parsed as { notes?: unknown }).notes;
+  if (!Array.isArray(notes)) throw new Error(`${file} is not an mdnotes JSON export`);
+
+  let imported = 0;
+  let skipped = 0;
+  for (const item of notes) {
+    if (typeof item !== "object" || item === null || typeof (item as { title?: unknown }).title !== "string") {
+      skipped += 1;
+      continue;
+    }
+    const record = item as { id?: unknown; title: string; created?: unknown; updated?: unknown; tags?: unknown; body?: unknown };
+    ctx.store.importNote({
+      id: typeof record.id === "string" ? record.id : undefined,
+      title: record.title,
+      created: importedStamp(record.created),
+      updated: importedStamp(record.updated),
+      tags: Array.isArray(record.tags) ? record.tags.filter((tag): tag is string => typeof tag === "string") : [],
+      body: typeof record.body === "string" ? record.body : "",
+    });
+    imported += 1;
+  }
+  ctx.out(`imported ${imported} note(s)${skipped > 0 ? `, skipped ${skipped}` : ""}`);
+  return 0;
+}
+
 function compareStamp(a: string, b: string): number {
   return (Date.parse(a) || 0) - (Date.parse(b) || 0) || a.localeCompare(b);
 }
