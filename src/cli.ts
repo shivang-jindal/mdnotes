@@ -7,6 +7,7 @@ import path from "node:path";
 import { Store } from "./store.ts";
 import { systemClock, type Clock } from "./clock.ts";
 import { UsageError, cmdDoctor, cmdEdit, cmdExport, cmdImport, cmdList, cmdNew, cmdRm, cmdSearch, cmdShow, cmdTag, type Context, type SortKey } from "./commands.ts";
+import { completionScript } from "./completions.ts";
 
 export const VERSION = "0.1.0";
 
@@ -110,6 +111,14 @@ export function main(options: MainOptions): number {
           format: json ? "json" : "html",
           out: parsed.one["--out"] === undefined ? undefined : path.resolve(options.cwd, parsed.one["--out"]),
         });
+      }
+      case "completions": {
+        const parsed = parseFlags(rest, {});
+        const [shell, extra] = parsed.positionals;
+        if (shell === undefined) throw new UsageError("usage: mdnotes completions <bash|zsh|fish|powershell>");
+        if (extra !== undefined) throw new UsageError(`unexpected argument: ${JSON.stringify(extra)}`);
+        out(completionScript(shell).trimEnd());
+        return 0;
       }
       default:
         err(`unknown command ${JSON.stringify(command)}`);
@@ -219,6 +228,7 @@ Commands:
   export --json|--html [--out file]       dump all notes
   import <backup.json>                   restore notes from a JSON export
   doctor                                 check for corrupt files
+  completions <bash|zsh|fish|powershell>  print a shell completion script
   help, version
 
 Options:

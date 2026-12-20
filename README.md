@@ -42,6 +42,7 @@ mdnotes rm <id> [--yes]
 mdnotes export --json|--html [--out file]
 mdnotes import <backup.json>
 mdnotes doctor
+mdnotes completions <bash|zsh|fish|powershell>
 ```
 
 IDs are short slugs of the title (`my-first-note`), with a counter suffix
@@ -51,6 +52,25 @@ front matter - the file name, and therefore the ID, stays stable.
 `rm` is a dry run by default; `--yes` deletes. `doctor` lists files whose
 front matter no longer parses; `list` and `search` skip them but never touch
 them.
+
+### Shell completions
+
+`mdnotes completions <shell>` prints a completion script for bash, zsh, fish
+or PowerShell, covering every command, alias and option.
+
+```sh
+# bash
+mdnotes completions bash > ~/.local/share/bash-completion/completions/mdnotes
+
+# zsh (a directory on your $fpath)
+mdnotes completions zsh > "${fpath[1]}/_mdnotes"
+
+# fish
+mdnotes completions fish > ~/.config/fish/completions/mdnotes.fish
+
+# PowerShell (appended to your profile)
+mdnotes completions powershell >> $PROFILE
+```
 
 Exit codes: `0` success, `1` nothing found / broken files, `2` usage error.
 
