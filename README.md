@@ -39,8 +39,10 @@ mdnotes list [--tag t] [--sort created|updated|title]
 mdnotes search <query>
 mdnotes tag <id> +tag/-tag [...]
 mdnotes rm <id> [--yes]
-mdnotes export --json|--html [--out file]
+mdnotes export --json|--html [--out file] [--encrypt]
 mdnotes import <backup.json>
+mdnotes encrypt [--yes]
+mdnotes decrypt [--yes]
 mdnotes doctor
 mdnotes completions <bash|zsh|fish|powershell>
 ```
@@ -118,14 +120,53 @@ the title, tags or body. Results are ranked: a title hit outweighs a tag hit,
 which outweighs a body hit. Body hits come with a one-line snippet, with
 matches bolded in a TTY.
 
+## Encryption at rest
+
+Notes are plain Markdown by default. Set `NEX_MDNOTES_PASSPHRASE` and every
+note file is written AES-256-GCM encrypted instead, with the key derived from
+the passphrase via scrypt. Reads decrypt transparently; nothing else changes.
+
+```sh
+export NEX_MDNOTES_PASSPHRASE="a long passphrase"
+mdnotes encrypt --yes        # convert existing notes; each original is kept as <note>.md.bak
+mdnotes new "Private note"   # written encrypted from now on
+mdnotes show private-note
+
+mdnotes decrypt --yes        # convert back to plain Markdown
+mdnotes export --json --out backup.json --encrypt   # encrypted export
+mdnotes import backup.json                         # detects it and asks for the passphrase
+```
+
+Encrypted files start with a `NEXENC1` header, so they are recognisable and
+never mistaken for Markdown. A wrong passphrase or a modified file fails the
+GCM authentication check and the command errors out - it never falls back to
+reading the file as plaintext. `encrypt` and `decrypt` ask for confirmation,
+keep the original as `.bak` (they never delete it), and refuse to overwrite an
+existing `.bak`.
+
+Honest limits:
+
+- It protects a stolen file (a synced folder, a backup, a copied disk). It does
+  not protect a compromised machine: while a command runs, the passphrase and
+  the decrypted notes are in memory, and `edit --editor` writes a 0600
+  decrypted temp file for the editor.
+- The passphrase is not stored anywhere. If you lose it, the notes are gone -
+  there is no recovery.
+- File names are slugs of the titles, so titles still leak through file names,
+  and file sizes and timestamps are visible.
+- The `.bak` files left by `encrypt` hold the plaintext originals. Delete them
+  once you have verified the conversion.
+- `export` without `--encrypt` writes plaintext on purpose; it warns when a
+  passphrase is configured.
+
 ## Limits
 
 - YAML-lite front matter only: `title`, `created`, `updated`, `tags` are
   interpreted; unknown keys are preserved but not understood. No nested YAML.
 - Search is an in-memory substring scan with AND semantics - no stemming, no
   fuzzy matching, no index. Fine for thousands of notes, not for millions.
-- No attachments, images, encryption or built-in sync. Use your own folder
-  sync (Syncthing, Dropbox, git).
+- No attachments, images or built-in sync. Optional encryption at rest is
+  available (see above). Use your own folder sync (Syncthing, Dropbox, git).
 - One notes directory per invocation; there is no cross-vault view.
 - IDs are never renamed, even when you retitle a note - by design.
 - `import` reads a JSON export (or a bare array of notes). It keeps each note's id and timestamps when they are usable; a taken id gets the usual `-2` suffix, so importing the same backup twice creates copies rather than merging.
@@ -146,7 +187,9 @@ Layout:
 ```
 src/cli.ts          argument parsing, dispatch, help
 src/commands.ts     command handlers
-src/store.ts        note storage, atomic writes
+src/store.ts        note storage, atomic writes, encryption at rest
+src/crypto.ts       AES-256-GCM + scrypt (node:crypto only)
+src/passphrase.ts   passphrase from the environment or a hidden prompt
 src/frontmatter.ts  YAML-lite front matter parse/serialize
 src/search.ts       ranked search, snippets, highlighting
 src/slug.ts         ID slugs and suggestions
