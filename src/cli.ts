@@ -6,8 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { Store } from "./store.ts";
 import { systemClock, type Clock } from "./clock.ts";
-import { UsageError, cmdDoctor, cmdEdit, cmdExport, cmdImport, cmdList, cmdNew, cmdRm, cmdSearch, cmdShow, cmdTag, type Context, type SortKey } from "./commands.ts";
+import { UsageError, cmdDecrypt, cmdDoctor, cmdEdit, cmdEncrypt, cmdExport, cmdImport, cmdList, cmdNew, cmdRm, cmdSearch, cmdShow, cmdTag, type Context, type SortKey } from "./commands.ts";
 import { completionScript } from "./completions.ts";
+import { PASSPHRASE_ENV, promptPassphrase } from "./passphrase.ts";
 
 export const VERSION = "0.1.0";
 
@@ -102,7 +103,7 @@ export function main(options: MainOptions): number {
         return cmdImport(ctx, file === undefined ? undefined : path.resolve(options.cwd, file));
       }
       case "export": {
-        const parsed = parseFlags(rest, { "--out": "one" }, { "--json": "bool", "--html": "bool" });
+        const parsed = parseFlags(rest, { "--out": "one" }, { "--json": "bool", "--html": "bool", "--encrypt": "bool" });
         const json = parsed.flags["--json"];
         const html = parsed.flags["--html"];
         if (json === html) throw new UsageError("export needs exactly one of --json or --html");
@@ -110,7 +111,18 @@ export function main(options: MainOptions): number {
         return cmdExport(ctx, {
           format: json ? "json" : "html",
           out: parsed.one["--out"] === undefined ? undefined : path.resolve(options.cwd, parsed.one["--out"]),
+          encrypt: parsed.flags["--encrypt"],
         });
+      }
+      case "encrypt": {
+        const parsed = parseFlags(rest, {}, { "--yes": "bool", "-y": "bool" });
+        const ctx = makeContext(parsed, options, clock, out, err, color);
+        return cmdEncrypt(ctx, { yes: parsed.flags["--yes"] || parsed.flags["-y"] });
+      }
+      case "decrypt": {
+        const parsed = parseFlags(rest, {}, { "--yes": "bool", "-y": "bool" });
+        const ctx = makeContext(parsed, options, clock, out, err, color);
+        return cmdDecrypt(ctx, { yes: parsed.flags["--yes"] || parsed.flags["-y"] });
       }
       case "completions": {
         const parsed = parseFlags(rest, {});
@@ -205,7 +217,21 @@ function makeContext(
     : options.env.MDNOTES_HOME
       ? path.resolve(options.env.MDNOTES_HOME)
       : path.join(os.homedir(), ".mdnotes");
-  return { store: new Store({ home, clock }), clock, out, err, color };
+  const stdinIsTTY = Boolean(process.stdin.isTTY);
+  return {
+    store: new Store({
+      home,
+      clock,
+      passphrase: options.env[PASSPHRASE_ENV]?.trim() || undefined,
+      prompt: (question) => promptPassphrase(question),
+      stdinIsTTY,
+    }),
+    clock,
+    out,
+    err,
+    color,
+    stdinIsTTY,
+  };
 }
 
 export function helpText(): string {
@@ -216,6 +242,9 @@ Usage: mdnotes <command> [options]
 Notes live as plain Markdown files in $MDNOTES_HOME (default ~/.mdnotes).
 Override per call with --home <dir>.
 
+Encryption at rest (optional): set NEX_MDNOTES_PASSPHRASE and every note
+file is written AES-256-GCM encrypted. Without it, files stay plain Markdown.
+
 Commands:
   new "Title" [--tag t] [--body text]     create a note, print its id
   edit <id> [--editor]                    edit a note
@@ -225,8 +254,11 @@ Commands:
   search <query>                         ranked search, AND across words
   tag <id> +tag/-tag [...]                add or remove tags
   rm <id> [--yes]                        remove a note (dry run without --yes)
-  export --json|--html [--out file]       dump all notes
+  export --json|--html [--out file] [--encrypt]
+                                         dump all notes
   import <backup.json>                   restore notes from a JSON export
+  encrypt [--yes]                       convert every note file to encrypted form
+  decrypt [--yes]                       convert every note file back to plain Markdown
   doctor                                 check for corrupt files
   completions <bash|zsh|fish|powershell>  print a shell completion script
   help, version

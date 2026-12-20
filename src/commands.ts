@@ -11,6 +11,8 @@ import { searchNotes, tokenize, highlight } from "./search.ts";
 import { isoStamp, type Clock } from "./clock.ts";
 import { exportHtml, exportJson } from "./export.ts";
 import { suggestIds } from "./slug.ts";
+import { decryptBytes, encryptText, isEncrypted } from "./crypto.ts";
+import { confirm } from "./passphrase.ts";
 
 export class UsageError extends Error {}
 
@@ -20,6 +22,7 @@ export interface Context {
   out: (line: string) => void;
   err: (line: string) => void;
   color: boolean;
+  stdinIsTTY: boolean;
   editor?: string;
 }
 
@@ -141,14 +144,15 @@ export function cmdEdit(
 
   const inline = options.title !== undefined || options.body !== undefined || options.append !== undefined;
   if (options.editor || !inline) {
-    const exit = openEditor(ctx, note.file);
+    // Encrypted notes are decrypted to a temp file, then re-encrypted.
+    const target = ctx.store.editTarget(id);
+    const exit = openEditor(ctx, target.path);
     if (exit !== 0) {
+      target.cleanup();
       ctx.err(`editor exited with code ${exit}`);
       return 1;
     }
-    // Re-read so the front matter stays canonical (updated stamp, deduped tags).
-    const reread = ctx.store.get(id);
-    if (reread) ctx.store.write(reread);
+    target.commit();
     ctx.out(`edited ${id}`);
     return 0;
   }
@@ -175,6 +179,7 @@ export function cmdEdit(
 export function cmdDoctor(ctx: Context): number {
   const { notes, broken } = ctx.store.scan();
   ctx.out(`home: ${ctx.store.home}`);
+  ctx.out(`encryption: ${ctx.store.encrypted ? "on (NEX_MDNOTES_PASSPHRASE is set)" : "off (plain Markdown)"}`);
   ctx.out(`notes: ${notes.length}`);
   const tagCount = new Map<string, number>();
   for (const note of notes) {
@@ -195,22 +200,66 @@ export function cmdDoctor(ctx: Context): number {
 
 export function cmdExport(
   ctx: Context,
-  options: { format: "json" | "html"; out?: string },
+  options: { format: "json" | "html"; out?: string; encrypt?: boolean },
 ): number {
+  if (options.encrypt && options.out === undefined) {
+    throw new UsageError("--encrypt needs --out <file>: an encrypted export has nowhere else to go");
+  }
   const { notes, broken } = ctx.store.scan();
   const content = options.format === "json" ? exportJson(notes, ctx.clock) : exportHtml(notes, ctx.clock);
   if (options.out) {
     const target = path.resolve(options.out);
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    const data = options.encrypt ? encryptText(content, ctx.store.requirePassphrase()) : Buffer.from(content, "utf8");
     const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, "utf8");
+    fs.writeFileSync(tmp, data);
     fs.renameSync(tmp, target);
-    ctx.out(`wrote ${notes.length} note(s) to ${target}`);
+    ctx.out(`wrote ${notes.length} note(s) to ${target}${options.encrypt ? " (encrypted)" : ""}`);
   } else {
+    if (ctx.store.encrypted) {
+      ctx.err(`warning: stdout is not encrypted - pass --out <file> --encrypt to keep the export protected`);
+    }
     ctx.out(content);
   }
   if (broken.length > 0) ctx.err(`(${broken.length} unreadable file(s) skipped - run mdnotes doctor)`);
   return 0;
+}
+
+/** Convert the whole notes directory, printing what changed. */
+function convert(ctx: Context, direction: "encrypt" | "decrypt", options: { yes?: boolean }): number {
+  // Resolve the passphrase first: no point asking for confirmation without a key.
+  ctx.store.requirePassphrase();
+  const pending = ctx.store.convertible(direction);
+  if (pending.length === 0) {
+    ctx.out(direction === "encrypt" ? "every note is already encrypted" : "no encrypted notes found");
+    return 0;
+  }
+  const verb = direction === "encrypt" ? "Encrypt" : "Decrypt";
+  const keep = direction === "encrypt" ? "plaintext original" : "encrypted original";
+  const question = `${verb} ${pending.length} note file(s) in ${ctx.store.home}? Each ${keep} is kept as <file>.bak. [y/N] `;
+  if (!options.yes && !(ctx.stdinIsTTY && confirm(question))) {
+    ctx.err("aborted, nothing changed (pass --yes to convert without confirmation)");
+    return 1;
+  }
+  const result = direction === "encrypt" ? ctx.store.encryptHome() : ctx.store.decryptHome();
+  ctx.out(`${direction === "encrypt" ? "encrypted" : "decrypted"} ${result.converted.length} note file(s)`);
+  if (result.skipped.length > 0) {
+    ctx.out(`already ${direction === "encrypt" ? "encrypted" : "plain"}: ${result.skipped.length} file(s) left untouched`);
+  }
+  if (direction === "encrypt") {
+    ctx.out("remember: the .bak files still hold the plaintext originals - delete them once you are satisfied");
+  } else {
+    ctx.out("the .bak files still hold the encrypted originals");
+  }
+  return 0;
+}
+
+export function cmdEncrypt(ctx: Context, options: { yes?: boolean } = {}): number {
+  return convert(ctx, "encrypt", options);
+}
+
+export function cmdDecrypt(ctx: Context, options: { yes?: boolean } = {}): number {
+  return convert(ctx, "decrypt", options);
 }
 
 function notFound(ctx: Context, id: string): number {
@@ -230,7 +279,9 @@ export function cmdImport(ctx: Context, file: string | undefined): number {
   if (!file) throw new UsageError("usage: mdnotes import <backup.json>");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    const data = fs.readFileSync(file);
+    const text = isEncrypted(data) ? decryptBytes(data, ctx.store.requirePassphrase()).toString("utf8") : data.toString("utf8");
+    parsed = JSON.parse(text);
   } catch (error) {
     throw new Error(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }

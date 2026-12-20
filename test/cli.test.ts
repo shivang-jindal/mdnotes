@@ -9,12 +9,12 @@ import { fixedClock } from "../src/clock.ts";
 function harness(env: Record<string, string> = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "mdnotes-cli-"));
   const clock = fixedClock("2026-01-01T00:00:00.000Z");
-  const run = (...argv: string[]) => {
+  const runWith = (extraEnv: Record<string, string>, ...argv: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
     const code = main({
       argv,
-      env: { MDNOTES_HOME: home, ...env },
+      env: { MDNOTES_HOME: home, ...env, ...extraEnv },
       cwd: home,
       clock,
       stdout: (line) => out.push(line),
@@ -23,8 +23,9 @@ function harness(env: Record<string, string> = {}) {
     });
     return { code, out, err, text: out.join("\n") };
   };
+  const run = (...argv: string[]) => runWith({}, ...argv);
   const cleanup = () => fs.rmSync(home, { recursive: true, force: true });
-  return { home, clock, run, cleanup };
+  return { home, clock, run, runWith, cleanup };
 }
 
 test("--help exits 0 and lists every command", () => {
@@ -451,6 +452,101 @@ test("import rejects a file that is not an mdnotes export", () => {
     const { code, err } = run("import", "junk.json");
     assert.equal(code, 1);
     assert.match(err.join("\n"), /not an mdnotes JSON export/);
+  } finally {
+    cleanup();
+  }
+});
+
+const PASSPHRASE_ENV = { NEX_MDNOTES_PASSPHRASE: "test passphrase" };
+
+test("encrypt --yes converts notes and decrypt --yes converts them back", () => {
+  const { home, run, runWith, cleanup } = harness();
+  try {
+    run("new", "Private", "--body", "hidden");
+    const converted = runWith(PASSPHRASE_ENV, "encrypt", "--yes");
+    assert.equal(converted.code, 0);
+    assert.match(converted.text, /encrypted 1 note file/);
+    const raw = fs.readFileSync(path.join(home, "private.md"));
+    assert.notEqual(raw.toString("utf8").slice(0, 3), "---");
+    assert.equal(fs.existsSync(path.join(home, "private.md.bak")), true);
+    // Reads work while the passphrase is configured.
+    assert.match(runWith(PASSPHRASE_ENV, "show", "private").text, /hidden/);
+    const again = runWith(PASSPHRASE_ENV, "encrypt", "--yes");
+    assert.match(again.text, /already encrypted/);
+    // A .bak is never overwritten; clear the one from the encrypt step.
+    fs.rmSync(path.join(home, "private.md.bak"));
+    const back = runWith(PASSPHRASE_ENV, "decrypt", "--yes");
+    assert.equal(back.code, 0);
+    assert.match(back.text, /decrypted 1 note file/);
+    assert.match(fs.readFileSync(path.join(home, "private.md"), "utf8"), /hidden/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("encrypt refuses to convert without confirmation", () => {
+  const { home, run, runWith, cleanup } = harness();
+  try {
+    run("new", "Keep Me Plain");
+    const { code, err } = runWith(PASSPHRASE_ENV, "encrypt");
+    assert.equal(code, 1);
+    assert.match(err.join("\n"), /aborted/);
+    assert.match(fs.readFileSync(path.join(home, "keep-me-plain.md"), "utf8"), /---/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("an encrypted home is unreadable without the passphrase", () => {
+  const { home, run, cleanup } = harness(PASSPHRASE_ENV);
+  try {
+    run("new", "Locked");
+    run("encrypt", "--yes");
+    const err: string[] = [];
+    const code = main({
+      argv: ["list"],
+      env: { MDNOTES_HOME: home },
+      cwd: home,
+      clock: fixedClock("2026-01-01T00:00:00.000Z"),
+      stdout: () => {},
+      stderr: (line) => err.push(line),
+      color: false,
+    });
+    assert.equal(code, 1);
+    assert.match(err.join("\n"), /no passphrase: set NEX_MDNOTES_PASSPHRASE/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("export --encrypt writes a file that import can restore", () => {
+  const { home, run, cleanup } = harness(PASSPHRASE_ENV);
+  try {
+    run("new", "Backup", "--tag", "t", "--body", "payload");
+    const target = path.join(home, "backup.enc");
+    const exported = run("export", "--json", "--out", target, "--encrypt");
+    assert.equal(exported.code, 0);
+    assert.match(exported.text, /\(encrypted\)/);
+    assert.ok(!fs.readFileSync(target, "utf8").includes("payload"));
+    run("rm", "backup", "--yes");
+    const imported = run("import", target);
+    assert.equal(imported.code, 0);
+    assert.match(run("show", "backup").text, /payload/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("export --encrypt needs --out and a passphrase", () => {
+  const { run, cleanup } = harness();
+  try {
+    run("new", "Thing");
+    const noOut = run("export", "--json", "--encrypt");
+    assert.equal(noOut.code, 2);
+    assert.match(noOut.err.join("\n"), /--encrypt needs --out/);
+    const noPass = run("export", "--json", "--out", "x.enc", "--encrypt");
+    assert.equal(noPass.code, 1);
+    assert.match(noPass.err.join("\n"), /no passphrase/);
   } finally {
     cleanup();
   }

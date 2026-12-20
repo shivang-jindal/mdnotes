@@ -19,8 +19,10 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: 'search', description: 'Ranked full-text search', flags: ['--home'] },
   { name: 'tag', description: 'Add or remove tags', flags: ['--home'] },
   { name: 'rm', aliases: ['remove', 'delete'], description: 'Remove a note', flags: ['--yes', '-y', '--home'] },
-  { name: 'export', description: 'Dump all notes', flags: ['--json', '--html', '--out', '--home'] },
+  { name: 'export', description: 'Dump all notes', flags: ['--json', '--html', '--out', '--encrypt', '--home'] },
   { name: 'import', description: 'Restore notes from a JSON export', flags: ['--home'] },
+  { name: 'encrypt', description: 'Encrypt every note file at rest', flags: ['--yes', '-y', '--home'] },
+  { name: 'decrypt', description: 'Convert every note file back to plain Markdown', flags: ['--yes', '-y', '--home'] },
   { name: 'doctor', description: 'Check for corrupt files', flags: ['--home'] },
   { name: 'completions', description: 'Print a shell completion script' },
   { name: 'help', description: 'Show help' },
@@ -105,7 +107,7 @@ _${PROGRAM} "$@"
 `;
 }
 
-const BOOLEAN_FLAGS = new Set(['--editor', '--yes', '-y', '--json', '--html', '--help']);
+const BOOLEAN_FLAGS = new Set(['--editor', '--yes', '-y', '--json', '--html', '--encrypt', '--help']);
 
 function fish(): string {
   const lines = [`# fish completion for ${PROGRAM}`, `complete -c ${PROGRAM} -f`];
